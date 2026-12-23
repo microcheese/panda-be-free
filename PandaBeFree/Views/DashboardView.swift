@@ -5,12 +5,30 @@ import Shimmer
 import SwiftUI
 import WidgetKit
 
+private enum DashboardCameraSource: Hashable {
+    case printer
+    case external
+}
+
 struct DashboardView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var viewModel: DashboardViewModel
     @State private var isFullscreen = false
     @State private var showConnectionError = false
     @State private var connectionErrorMessage = ""
+    @State private var cameraSource: DashboardCameraSource = .printer
+    @AppStorage("customRTSPURL", store: UserDefaults(suiteName: SharedSettings.suiteName))
+    private var customRTSPURL = ""
+
+    private var hasExternalCamera: Bool {
+        !customRTSPURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var selectedCameraProvider: any CameraStreamProviding {
+        cameraSource == .external && hasExternalCamera
+            ? viewModel.externalCameraManager
+            : viewModel.cameraManager
+    }
 
     private var isLoading: Bool {
         !viewModel.hasReceivedInitialData
@@ -42,15 +60,31 @@ struct DashboardView: View {
         .task {
             await viewModel.connectAll()
         }
+        .onChange(of: customRTSPURL) { _, newURL in
+            let trimmedURL = newURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedURL.isEmpty {
+                cameraSource = .printer
+                viewModel.disconnectExternalCamera()
+            } else {
+                viewModel.connectExternalCamera(streamURL: trimmedURL)
+            }
+        }
+        .onChange(of: cameraSource) { _, newSource in
+            guard newSource == .external, hasExternalCamera,
+                  !viewModel.externalCameraManager.isStreaming else { return }
+            viewModel.connectExternalCamera(streamURL: customRTSPURL)
+        }
         .onChange(of: scenePhase) { _, newPhase in
             viewModel.handleScenePhase(newPhase)
         }
         .fullScreenCover(isPresented: $isFullscreen) {
             FullscreenCameraView(
-                cameraProvider: viewModel.cameraManager,
+                cameraProvider: selectedCameraProvider,
                 isPresented: $isFullscreen,
                 isLightOn: viewModel.chamberLightOn,
-                onToggleLight: viewModel.isConnected ? { viewModel.toggleLight(on: $0) } : nil
+                onToggleLight: cameraSource == .printer && viewModel.isConnected
+                    ? { viewModel.toggleLight(on: $0) }
+                    : nil
             )
         }
         .onChange(of: viewModel.mqttConnectionState) { _, newState in
@@ -75,14 +109,21 @@ struct DashboardView: View {
     private var dashboardContent: some View {
         ScrollView {
             VStack(spacing: 16) {
-                CameraCard(
-                    cameraProvider: viewModel.cameraManager,
+                DashboardCameraSection(
+                    source: $cameraSource,
+                    hasExternalCamera: hasExternalCamera,
+                    printerCamera: viewModel.cameraManager,
+                    externalCamera: viewModel.externalCameraManager,
+                    externalConnectionState: viewModel.externalCameraManager.connectionState,
                     isLightOn: viewModel.chamberLightOn,
                     onToggleLight: viewModel.isConnected ? { viewModel.toggleLight(on: $0) } : nil,
+                    onRetryExternal: {
+                        viewModel.connectExternalCamera(streamURL: customRTSPURL)
+                    },
                     onTapFullscreen: { isFullscreen = true }
                 )
-                .redacted(reason: isLoading ? .placeholder : [])
-                .shimmering(active: isLoading)
+                .redacted(reason: isLoading && cameraSource == .printer ? .placeholder : [])
+                .shimmering(active: isLoading && cameraSource == .printer)
 
                 PrintProgressSection(state: viewModel.contentState)
                     .redacted(reason: isLoading ? .placeholder : [])
@@ -137,6 +178,58 @@ struct DashboardView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Are you sure you want to stop the drying cycle?")
+        }
+    }
+}
+
+private struct DashboardCameraSection: View {
+    @Binding var source: DashboardCameraSource
+    let hasExternalCamera: Bool
+    let printerCamera: any CameraStreamProviding
+    let externalCamera: any CameraStreamProviding
+    let externalConnectionState: CameraConnectionState
+    let isLightOn: Bool
+    let onToggleLight: ((Bool) -> Void)?
+    let onRetryExternal: () -> Void
+    let onTapFullscreen: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if hasExternalCamera {
+                Picker("Camera source", selection: $source) {
+                    Text("Printer").tag(DashboardCameraSource.printer)
+                    Text("RTSP stream").tag(DashboardCameraSource.external)
+                }
+                .pickerStyle(.segmented)
+            }
+
+            if source == .external, hasExternalCamera {
+                CameraCard(
+                    cameraProvider: externalCamera,
+                    onTapFullscreen: onTapFullscreen
+                )
+
+                if case let .error(message) = externalConnectionState {
+                    VStack(spacing: 8) {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+
+                        Button("Retry RTSP stream", systemImage: "arrow.clockwise") {
+                            onRetryExternal()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } else {
+                CameraCard(
+                    cameraProvider: printerCamera,
+                    isLightOn: isLightOn,
+                    onToggleLight: onToggleLight,
+                    onTapFullscreen: onTapFullscreen
+                )
+            }
         }
     }
 }

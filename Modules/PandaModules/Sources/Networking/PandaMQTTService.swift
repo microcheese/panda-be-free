@@ -54,6 +54,7 @@ public final class PandaMQTTService: MQTTServiceProtocol, @unchecked Sendable {
 
         let clientId = "PandaBeFree_\(Int(Date.now.timeIntervalSince1970))"
         let client = CocoaMQTT(clientID: clientId, host: ip, port: 8883)
+        //client.backgroundOnSocket = false
         client.username = "bblp"
         client.password = accessCode
         client.enableSSL = true

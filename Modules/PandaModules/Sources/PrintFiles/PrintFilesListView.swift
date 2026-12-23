@@ -53,7 +53,10 @@ public struct PrintFilesListView: View {
                             Button {
                                 fileToConfirm = file
                             } label: {
-                                PrintFileRow(file: file)
+                                PrintFileRow(
+                                    file: file,
+                                    thumbnailData: viewModel.thumbnailDataByPath[file.path]
+                                )
                             }
                             .buttonStyle(.plain)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -71,7 +74,11 @@ public struct PrintFilesListView: View {
             .navigationTitle("Print")
             .task { await viewModel.loadFiles() }
             .sheet(item: $fileToConfirm) { file in
-                PrintConfirmationSheet(file: file, amsUnits: amsUnits) { options in
+                PrintConfirmationSheet(
+                    file: file,
+                    thumbnailData: viewModel.thumbnailDataByPath[file.path],
+                    amsUnits: amsUnits
+                ) { options in
                     let amsMapping = options.forcedTray.map { [$0.amsUnitId * 4 + $0.traySlot] }
                     sendCommand(.projectFile(
                         filePath: file.path,
@@ -111,13 +118,12 @@ public struct PrintFilesListView: View {
 
 private struct PrintFileRow: View {
     let file: PrintFile
+    let thumbnailData: Data?
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "doc.fill")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-                .frame(width: 40)
+            PrintFileThumbnailView(thumbnailData: thumbnailData)
+                .frame(width: 72, height: 56)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.displayName)

@@ -33,6 +33,7 @@ final class DashboardViewModel {
 
     let printerState = PrinterState()
     let cameraManager = CameraStreamManager()
+    let externalCameraManager = CameraStreamManager()
     let activePrintCache = ActivePrintCache()
 
     var mqttConnectionState: MQTTConnectionState = .disconnected
@@ -316,6 +317,10 @@ final class DashboardViewModel {
         if !cameraManager.isStreaming {
             cameraManager.connect(ip: config.ip, accessCode: config.accessCode, printerType: config.printerType)
         }
+        let externalStreamURL = SharedSettings.customRTSPURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !externalStreamURL.isEmpty, !externalCameraManager.isStreaming {
+            externalCameraManager.connect(streamURL: externalStreamURL)
+        }
 
         // Wait for connection result (connected, error, or 10s timeout)
         let deadline = Date.now.addingTimeInterval(10)
@@ -330,6 +335,7 @@ final class DashboardViewModel {
         appLog(.info, category: logCategory, "disconnectAll")
         mqttService.disconnect()
         cameraManager.disconnect()
+        externalCameraManager.disconnect()
         printerState.isConnected = false
         mqttConnectionState = .disconnected
         lastScheduledPrintMinutes = nil
@@ -353,6 +359,14 @@ final class DashboardViewModel {
     func reconnectCamera() {
         let config = PrinterConfig.fromSharedSettings()
         cameraManager.connect(ip: config.ip, accessCode: config.accessCode, printerType: config.printerType)
+    }
+
+    func connectExternalCamera(streamURL: String) {
+        externalCameraManager.connect(streamURL: streamURL)
+    }
+
+    func disconnectExternalCamera() {
+        externalCameraManager.disconnect()
     }
 
     /// Handle scene phase transitions. Call from `onChange(of: scenePhase)`.

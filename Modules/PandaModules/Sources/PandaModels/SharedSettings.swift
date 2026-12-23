@@ -69,6 +69,11 @@ public enum SharedSettings {
         set { sharedDefaults?.set(newValue.rawValue, forKey: "printerType") }
     }
 
+    public static var customRTSPURL: String {
+        get { sharedDefaults?.string(forKey: "customRTSPURL") ?? "" }
+        set { sharedDefaults?.set(newValue, forKey: "customRTSPURL") }
+    }
+
     public static var hasConfiguration: Bool {
         !printerIP.isEmpty && !printerAccessCode.isEmpty
     }

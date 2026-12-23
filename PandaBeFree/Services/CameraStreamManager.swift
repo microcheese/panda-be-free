@@ -22,6 +22,58 @@ enum CameraConnectionState: Equatable {
     case error(String)
 }
 
+private enum RTSPVideoCodec: Equatable, Sendable {
+    case h264
+    case h265
+}
+
+private struct RTSPStreamConfiguration: Sendable {
+    let host: String
+    let port: UInt16
+    let requestURL: String
+    let username: String
+    let password: String
+    let usesTLS: Bool
+
+    static func bambu(ip: String, accessCode: String) -> RTSPStreamConfiguration {
+        RTSPStreamConfiguration(
+            host: ip,
+            port: 322,
+            requestURL: "rtsps://\(ip):322/streaming/live/1",
+            username: "bblp",
+            password: accessCode,
+            usesTLS: true
+        )
+    }
+
+    static func custom(urlString: String) -> RTSPStreamConfiguration? {
+        guard var components = URLComponents(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "rtsp" || scheme == "rtsps",
+              let host = components.host,
+              !host.isEmpty
+        else { return nil }
+
+        let username = components.user?.removingPercentEncoding ?? ""
+        let password = components.password?.removingPercentEncoding ?? ""
+        let port = components.port ?? (scheme == "rtsps" ? 322 : 554)
+        guard let networkPort = UInt16(exactly: port) else { return nil }
+
+        components.user = nil
+        components.password = nil
+        guard let requestURL = components.string else { return nil }
+
+        return RTSPStreamConfiguration(
+            host: host,
+            port: networkPort,
+            requestURL: requestURL,
+            username: username,
+            password: password,
+            usesTLS: scheme == "rtsps"
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class CameraStreamManager: CameraStreamProviding {
@@ -38,6 +90,8 @@ final class CameraStreamManager: CameraStreamProviding {
     @ObservationIgnored private nonisolated(unsafe) var streamTask: Task<Void, Never>?
     private var decompressionSession: VTDecompressionSession?
     private var formatDescription: CMVideoFormatDescription?
+    private var videoCodec: RTSPVideoCodec = .h264
+    private var vpsData: Data?
     private var spsData: Data?
     private var ppsData: Data?
 
@@ -49,11 +103,21 @@ final class CameraStreamManager: CameraStreamProviding {
         case .tcp:
             connectTCP(ip: ip, accessCode: accessCode)
         case .rtsp:
-            connectRTSP(ip: ip, accessCode: accessCode)
+            connectRTSP(configuration: .bambu(ip: ip, accessCode: accessCode))
         case .auto:
             // Try TCP/6000 first, fall back to RTSP/322
             connectWithAutoDetect(ip: ip, accessCode: accessCode)
         }
+    }
+
+    func connect(streamURL: String) {
+        disconnect()
+        guard let configuration = RTSPStreamConfiguration.custom(urlString: streamURL) else {
+            connectionState = .error(String(localized: "Enter a valid RTSP or RTSPS stream URL."))
+            return
+        }
+        connectionState = .connecting
+        connectRTSP(configuration: configuration)
     }
 
     deinit {
@@ -70,6 +134,8 @@ final class CameraStreamManager: CameraStreamProviding {
             decompressionSession = nil
         }
         formatDescription = nil
+        videoCodec = .h264
+        vpsData = nil
         spsData = nil
         ppsData = nil
         connectionState = .disconnected
@@ -92,7 +158,7 @@ final class CameraStreamManager: CameraStreamProviding {
 
             // Fall back to RTSP/322
             appLog(.warning, category: logCategory, "TCP/6000 unavailable, falling back to RTSP/322")
-            self.connectRTSP(ip: ip, accessCode: accessCode)
+            self.connectRTSP(configuration: .bambu(ip: ip, accessCode: accessCode))
         }
     }
 
@@ -275,25 +341,31 @@ final class CameraStreamManager: CameraStreamProviding {
 
     // MARK: - RTSP/322 Connection (X1/P2S)
 
-    private func connectRTSP(ip: String, accessCode: String) {
-        let tlsOptions = NWProtocolTLS.Options()
-        sec_protocol_options_set_verify_block(
-            tlsOptions.securityProtocolOptions,
-            { _, _, completionHandler in completionHandler(true) },
-            .main
-        )
+    private func connectRTSP(configuration: RTSPStreamConfiguration) {
+        let tlsOptions: NWProtocolTLS.Options? = if configuration.usesTLS {
+            NWProtocolTLS.Options()
+        } else {
+            nil
+        }
+        if let tlsOptions {
+            sec_protocol_options_set_verify_block(
+                tlsOptions.securityProtocolOptions,
+                { _, _, completionHandler in completionHandler(true) },
+                .main
+            )
+        }
 
         let params = NWParameters(tls: tlsOptions, tcp: NWProtocolTCP.Options())
         let conn = NWConnection(
-            host: NWEndpoint.Host(ip),
-            port: NWEndpoint.Port(integerLiteral: 322),
+            host: NWEndpoint.Host(configuration.host),
+            port: NWEndpoint.Port(integerLiteral: configuration.port),
             using: params
         )
-        self.connection = conn
+        connection = conn
 
         conn.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
-                self?.handleRTSPConnectionState(state, ip: ip, accessCode: accessCode)
+                self?.handleRTSPConnectionState(state, configuration: configuration)
             }
         }
 
@@ -302,21 +374,21 @@ final class CameraStreamManager: CameraStreamProviding {
 
     private func handleRTSPConnectionState(
         _ state: NWConnection.State,
-        ip: String,
-        accessCode: String
+        configuration: RTSPStreamConfiguration
     ) {
         switch state {
         case .ready:
-            appLog(.info, category: logCategory, "TLS connection established to \(ip):322")
-            let conn = self.connection!
+            let transport = configuration.usesTLS ? "RTSPS" : "RTSP"
+            appLog(.info, category: logCategory, "\(transport) connection established to \(configuration.host):\(configuration.port)")
+            guard let connection else { return }
             streamTask = Task { [weak self] in
-                await self?.performRTSPStreaming(ip: ip, accessCode: accessCode, connection: conn)
+                await self?.performRTSPStreaming(configuration: configuration, connection: connection)
             }
         case let .failed(error):
             appLog(.error, category: logCategory, "Connection failed: \(error.localizedDescription)")
             connectionState = .error(String(localized: "Connection failed: \(error.localizedDescription)"))
         case .waiting:
-            connectionState = .error(String(localized: "Printer unreachable. Check IP address and that printer is on."))
+            connectionState = .error(String(localized: "Stream unavailable. Check the URL and network connection."))
         default:
             break
         }
@@ -382,26 +454,142 @@ final class CameraStreamManager: CameraStreamProviding {
         appLog(.info, category: logCategory, "H.264 decoder session created")
     }
 
+    private func configureHEVCDecoder(vps: Data, sps: Data, pps: Data) {
+        guard vps != vpsData || sps != spsData || pps != ppsData else { return }
+        vpsData = vps
+        spsData = sps
+        ppsData = pps
+
+        if let old = decompressionSession {
+            VTDecompressionSessionInvalidate(old)
+            decompressionSession = nil
+        }
+        formatDescription = nil
+
+        var desc: CMVideoFormatDescription?
+        let status = vps.withUnsafeBytes { vpsPtr in
+            sps.withUnsafeBytes { spsPtr in
+                pps.withUnsafeBytes { ppsPtr in
+                    var parameterSets: [UnsafePointer<UInt8>] = [
+                        vpsPtr.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                        spsPtr.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                        ppsPtr.baseAddress!.assumingMemoryBound(to: UInt8.self),
+                    ]
+                    var sizes = [vps.count, sps.count, pps.count]
+                    return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                        allocator: nil,
+                        parameterSetCount: parameterSets.count,
+                        parameterSetPointers: &parameterSets,
+                        parameterSetSizes: &sizes,
+                        nalUnitHeaderLength: 4,
+                        extensions: nil,
+                        formatDescriptionOut: &desc
+                    )
+                }
+            }
+        }
+
+        guard status == noErr, let desc else {
+            appLog(.error, category: logCategory, "Failed to create HEVC format description: \(status)")
+            return
+        }
+        formatDescription = desc
+
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        ]
+        var session: VTDecompressionSession?
+        let sessionStatus = VTDecompressionSessionCreate(
+            allocator: nil,
+            formatDescription: desc,
+            decoderSpecification: nil,
+            imageBufferAttributes: attrs as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &session
+        )
+
+        guard sessionStatus == noErr, let session else {
+            appLog(.error, category: logCategory, "Failed to create HEVC decompression session: \(sessionStatus)")
+            return
+        }
+        decompressionSession = session
+        appLog(.info, category: logCategory, "H.265 decoder session created")
+    }
+
     private func decodeNALUnit(_ nalData: Data) {
-        guard let session = decompressionSession, let fmtDesc = formatDescription else { return }
+        switch videoCodec {
+        case .h264:
+            decodeH264NALUnit(nalData)
+        case .h265:
+            decodeHEVCNALUnit(nalData)
+        }
+    }
+
+    private func decodeH264NALUnit(_ nalData: Data) {
         guard !nalData.isEmpty else { return }
 
         let nalType = nalData[nalData.startIndex] & 0x1F
 
-        // Handle SPS/PPS in-band
+        // Many RTSP cameras send SPS/PPS only in-band. Cache them before
+        // requiring an initialized decoder so the first IDR frame can start it.
         if nalType == 7 {
-            if let pps = ppsData { configureDecoder(sps: nalData, pps: pps) }
+            if let pps = ppsData {
+                configureDecoder(sps: nalData, pps: pps)
+            } else {
+                spsData = nalData
+            }
             return
         }
         if nalType == 8 {
-            if let sps = spsData { configureDecoder(sps: sps, pps: nalData) }
+            if let sps = spsData {
+                configureDecoder(sps: sps, pps: nalData)
+            } else {
+                ppsData = nalData
+            }
             return
         }
 
         // Only decode slice NALs (1 = non-IDR, 5 = IDR)
         guard nalType == 1 || nalType == 5 else { return }
+        decodeVideoNALUnit(nalData)
+    }
 
-        // Wrap NAL in AVCC format (4-byte big-endian length prefix)
+    private func decodeHEVCNALUnit(_ nalData: Data) {
+        guard nalData.count >= 2 else { return }
+
+        let nalType = (nalData[nalData.startIndex] >> 1) & 0x3F
+        switch nalType {
+        case 32:
+            if let sps = spsData, let pps = ppsData {
+                configureHEVCDecoder(vps: nalData, sps: sps, pps: pps)
+            } else {
+                vpsData = nalData
+            }
+        case 33:
+            if let vps = vpsData, let pps = ppsData {
+                configureHEVCDecoder(vps: vps, sps: nalData, pps: pps)
+            } else {
+                spsData = nalData
+            }
+        case 34:
+            if let vps = vpsData, let sps = spsData {
+                configureHEVCDecoder(vps: vps, sps: sps, pps: nalData)
+            } else {
+                ppsData = nalData
+            }
+        case 0...31:
+            decodeVideoNALUnit(nalData)
+        default:
+            break
+        }
+    }
+
+    private func decodeVideoNALUnit(_ nalData: Data) {
+        guard let session = decompressionSession,
+              let fmtDesc = formatDescription
+        else { return }
+
+        // Wrap NAL in AVCC/HVCC format (4-byte big-endian length prefix)
         let nalLength = UInt32(nalData.count)
         var lengthBE = nalLength.bigEndian
         let avccCount = 4 + nalData.count
@@ -469,16 +657,25 @@ final class CameraStreamManager: CameraStreamProviding {
 
     // MARK: - RTSP Streaming
 
-    private func performRTSPStreaming(ip: String, accessCode: String, connection: NWConnection) async {
+    private func performRTSPStreaming(
+        configuration: RTSPStreamConfiguration,
+        connection: NWConnection
+    ) async {
         var readBuffer = Data()
         var cseq = 0
 
-        let baseURL = "rtsps://\(ip):322/streaming/live/1"
-        let username = "bblp"
+        let baseURL = configuration.requestURL
+        let username = configuration.username
+        let password = configuration.password
+        let hasCredentials = !username.isEmpty || !password.isEmpty
 
         // Digest auth state
         var digestRealm = ""
         var digestNonce = ""
+        var digestQOP: String?
+        var digestOpaque: String?
+        var digestAlgorithm = "MD5"
+        var digestNonceCount = 0
         var useDigestAuth = false
 
         // --- Buffered I/O ---
@@ -549,30 +746,83 @@ final class CameraStreamManager: CameraStreamProviding {
             return digest.map { String(format: "%02x", $0) }.joined()
         }
 
-        func buildAuthHeader(method: String, url: String) -> String {
-            if useDigestAuth {
-                let ha1 = md5Hex("\(username):\(digestRealm):\(accessCode)")
-                let ha2 = md5Hex("\(method):\(url)")
-                let response = md5Hex("\(ha1):\(digestNonce):\(ha2)")
-                return "Digest username=\"\(username)\", realm=\"\(digestRealm)\", nonce=\"\(digestNonce)\", uri=\"\(url)\", response=\"\(response)\""
-            } else {
-                return "Basic \(Data("\(username):\(accessCode)".utf8).base64EncodedString())"
+        func authenticationParameter(_ name: String, in challenge: String) -> String? {
+            if let quotedRange = challenge.range(
+                of: "\(name)=\"",
+                options: .caseInsensitive
+            ) {
+                let remainder = challenge[quotedRange.upperBound...]
+                guard let end = remainder.firstIndex(of: "\"") else { return nil }
+                return String(remainder[..<end])
             }
+
+            guard let range = challenge.range(
+                of: "\(name)=",
+                options: .caseInsensitive
+            ) else { return nil }
+            return challenge[range.upperBound...]
+                .prefix { $0 != "," && !$0.isWhitespace }
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        func buildAuthHeader(method: String, url: String) -> String {
+            guard useDigestAuth else {
+                return "Basic \(Data("\(username):\(password)".utf8).base64EncodedString())"
+            }
+
+            digestNonceCount += 1
+            let nonceCount = String(format: "%08x", digestNonceCount)
+            let clientNonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            let initialHA1 = md5Hex("\(username):\(digestRealm):\(password)")
+            let ha1 = digestAlgorithm.caseInsensitiveCompare("MD5-sess") == .orderedSame
+                ? md5Hex("\(initialHA1):\(digestNonce):\(clientNonce)")
+                : initialHA1
+            let ha2 = md5Hex("\(method):\(url)")
+            let response = if let digestQOP {
+                md5Hex("\(ha1):\(digestNonce):\(nonceCount):\(clientNonce):\(digestQOP):\(ha2)")
+            } else {
+                md5Hex("\(ha1):\(digestNonce):\(ha2)")
+            }
+
+            var fields = [
+                "username=\"\(username)\"",
+                "realm=\"\(digestRealm)\"",
+                "nonce=\"\(digestNonce)\"",
+                "uri=\"\(url)\"",
+                "response=\"\(response)\"",
+                "algorithm=\(digestAlgorithm)",
+            ]
+            if let digestQOP {
+                fields.append("qop=\(digestQOP)")
+                fields.append("nc=\(nonceCount)")
+                fields.append("cnonce=\"\(clientNonce)\"")
+            }
+            if let digestOpaque {
+                fields.append("opaque=\"\(digestOpaque)\"")
+            }
+            return "Digest " + fields.joined(separator: ", ")
         }
 
         func parseWWWAuthenticate(_ value: String) {
-            if value.hasPrefix("Digest") {
-                useDigestAuth = true
-                if let r = value.range(of: "realm=\"") {
-                    let after = value[r.upperBound...]
-                    if let end = after.firstIndex(of: "\"") { digestRealm = String(after[..<end]) }
-                }
-                if let r = value.range(of: "nonce=\"") {
-                    let after = value[r.upperBound...]
-                    if let end = after.firstIndex(of: "\"") { digestNonce = String(after[..<end]) }
-                }
-                appLog(.info, category: logCategory, "Digest auth: realm=\(digestRealm), nonce=\(digestNonce)")
+            guard value.range(of: "Digest", options: [.anchored, .caseInsensitive]) != nil else {
+                useDigestAuth = false
+                return
             }
+
+            useDigestAuth = true
+            digestRealm = authenticationParameter("realm", in: value) ?? ""
+            digestNonce = authenticationParameter("nonce", in: value) ?? ""
+            digestOpaque = authenticationParameter("opaque", in: value)
+            digestAlgorithm = authenticationParameter("algorithm", in: value) ?? "MD5"
+            if let qopList = authenticationParameter("qop", in: value) {
+                digestQOP = qopList
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .first(where: { $0 == "auth" })
+            } else {
+                digestQOP = nil
+            }
+            appLog(.info, category: logCategory, "Digest auth: realm=\(digestRealm), qop=\(digestQOP ?? "none")")
         }
 
         // --- RTSP request/response ---
@@ -586,7 +836,7 @@ final class CameraStreamManager: CameraStreamProviding {
             cseq += 1
             var req = "\(method) \(url) RTSP/1.0\r\n"
             req += "CSeq: \(cseq)\r\n"
-            if includeAuth {
+            if includeAuth, hasCredentials {
                 req += "Authorization: \(buildAuthHeader(method: method, url: url))\r\n"
             }
             req += "User-Agent: PandaBeFree/1.0\r\n"
@@ -614,14 +864,16 @@ final class CameraStreamManager: CameraStreamProviding {
             var headers: [String: String] = [:]
             for line in lines.dropFirst() {
                 if let colon = line.firstIndex(of: ":") {
-                    let key = line[line.startIndex..<colon].trimmingCharacters(in: .whitespaces)
+                    let key = line[line.startIndex..<colon]
+                        .trimmingCharacters(in: .whitespaces)
+                        .lowercased()
                     let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                     headers[key] = value
                 }
             }
 
             var body = ""
-            if let cl = headers["Content-Length"], let length = Int(cl), length > 0 {
+            if let cl = headers["content-length"], let length = Int(cl), length > 0 {
                 let bodyData = try await readExactly(length)
                 body = String(data: bodyData, encoding: .utf8) ?? ""
             }
@@ -642,7 +894,7 @@ final class CameraStreamManager: CameraStreamProviding {
 
             var desc = challenge
             if challenge.status == 401 {
-                if let wwwAuth = challenge.headers["WWW-Authenticate"] {
+                if let wwwAuth = challenge.headers["www-authenticate"] {
                     parseWWWAuthenticate(wwwAuth)
                 }
                 appLog(.info, category: logCategory, "Got 401, retrying with \(useDigestAuth ? "Digest" : "Basic") auth")
@@ -655,47 +907,100 @@ final class CameraStreamManager: CameraStreamProviding {
             guard desc.status == 200 else {
                 connectionState = .error(
                     desc.status == 401
-                        ? "Authentication failed. Check your access code."
-                        : "RTSP DESCRIBE failed (status \(desc.status))"
+                        ? String(localized: "Authentication failed. Check the stream credentials.")
+                        : String(localized: "RTSP DESCRIBE failed (status \(desc.status))")
                 )
                 return
             }
 
             appLog(.info, category: logCategory, "SDP response:\n\(desc.body)")
 
-            // Parse SDP for track URL and SPS/PPS
+            // Parse SDP for the video track URL and optional SPS/PPS.
+            // Content-Base is the authoritative base for relative control URLs.
+            let presentationURL = desc.headers["content-base"]
+                ?? desc.headers["content-location"]
+                ?? baseURL
             var trackURL = baseURL
+            var spropVPS: Data?
             var spropSPS: Data?
             var spropPPS: Data?
+            var advertisedVideoCodec: String?
             let sdpLines = desc.body.components(separatedBy: "\n")
             var inVideoSection = false
+            var foundVideoControl = false
 
             for line in sdpLines {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.hasPrefix("m=video") { inVideoSection = true }
+                if trimmed.hasPrefix("m=") {
+                    inVideoSection = trimmed.hasPrefix("m=video")
+                    continue
+                }
                 guard inVideoSection else { continue }
 
-                if trimmed.hasPrefix("a=control:") {
+                if trimmed.hasPrefix("a=rtpmap:"),
+                   let separator = trimmed.firstIndex(of: " ")
+                {
+                    advertisedVideoCodec = trimmed[trimmed.index(after: separator)...]
+                        .split(separator: "/", maxSplits: 1)
+                        .first
+                        .map { String($0).uppercased() }
+                }
+
+                if !foundVideoControl, trimmed.hasPrefix("a=control:") {
                     let control = String(trimmed.dropFirst("a=control:".count))
-                    if control.hasPrefix("rtsp") || control.hasPrefix("rtsps") {
+                    if control.hasPrefix("rtsp://") || control.hasPrefix("rtsps://") {
                         trackURL = control
+                        foundVideoControl = true
                     } else if control != "*" {
-                        trackURL = baseURL.hasSuffix("/") ? baseURL + control : baseURL + "/" + control
+                        trackURL = presentationURL.hasSuffix("/")
+                            ? presentationURL + control
+                            : presentationURL + "/" + control
+                        foundVideoControl = true
                     }
                 }
 
-                if trimmed.hasPrefix("a=fmtp:"),
-                   let spropRange = trimmed.range(of: "sprop-parameter-sets=")
-                {
-                    let spropStr = String(trimmed[spropRange.upperBound...])
-                        .components(separatedBy: ";").first ?? ""
-                    let params = spropStr.components(separatedBy: ",")
-                    if params.count >= 2 {
-                        spropSPS = Data(base64Encoded: params[0])
-                        spropPPS = Data(base64Encoded: params[1])
-                        appLog(.info, category: logCategory, "SPS from SDP: \(spropSPS?.count ?? 0) bytes, PPS: \(spropPPS?.count ?? 0) bytes")
+                if trimmed.hasPrefix("a=fmtp:") {
+                    if let spropRange = trimmed.range(
+                        of: "sprop-parameter-sets=",
+                        options: .caseInsensitive
+                    ) {
+                        let spropStr = String(trimmed[spropRange.upperBound...])
+                            .components(separatedBy: ";").first ?? ""
+                        let params = spropStr.components(separatedBy: ",")
+                        if params.count >= 2 {
+                            spropSPS = Data(base64Encoded: params[0])
+                            spropPPS = Data(base64Encoded: params[1])
+                        }
                     }
+
+                    func parameterSet(named name: String) -> Data? {
+                        guard let range = trimmed.range(
+                            of: "\(name)=",
+                            options: .caseInsensitive
+                        ) else { return nil }
+                        let value = trimmed[range.upperBound...]
+                            .prefix { $0 != ";" }
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        return Data(base64Encoded: value)
+                    }
+
+                    spropVPS = parameterSet(named: "sprop-vps") ?? spropVPS
+                    spropSPS = parameterSet(named: "sprop-sps") ?? spropSPS
+                    spropPPS = parameterSet(named: "sprop-pps") ?? spropPPS
                 }
+            }
+
+            switch advertisedVideoCodec {
+            case "H265", "HEVC":
+                videoCodec = .h265
+            case "H264", nil:
+                videoCodec = .h264
+            case let codec?:
+                appLog(.error, category: logCategory, "Unsupported RTSP video codec: \(codec)")
+                connectionState = .error(
+                    String(localized: "The RTSP stream uses an unsupported video codec: \(codec).")
+                )
+                return
             }
 
             // 2. SETUP
@@ -708,8 +1013,15 @@ final class CameraStreamManager: CameraStreamProviding {
                 return
             }
 
-            let sessionId = setup.headers["Session"]?.components(separatedBy: ";").first ?? ""
-            appLog(.info, category: logCategory, "RTSP session: \(sessionId)")
+            let sessionId = setup.headers["session"]?.components(separatedBy: ";").first ?? ""
+            let rtpChannel: UInt8 = {
+                guard let transport = setup.headers["transport"],
+                      let range = transport.range(of: "interleaved=", options: .caseInsensitive)
+                else { return 0 }
+                let value = transport[range.upperBound...].prefix { $0.isNumber }
+                return UInt8(value) ?? 0
+            }()
+            appLog(.info, category: logCategory, "RTSP session: \(sessionId), RTP channel: \(rtpChannel)")
 
             // 3. PLAY
             let play = try await sendRTSP(
@@ -721,16 +1033,24 @@ final class CameraStreamManager: CameraStreamProviding {
                 return
             }
 
-            appLog(.info, category: logCategory, "RTSP PLAY started — receiving H.264 frames")
+            let codecName = videoCodec == .h265 ? "H.265" : "H.264"
+            appLog(.info, category: logCategory, "RTSP PLAY started — receiving \(codecName) frames")
             connectionState = .streaming
 
-            // Initialize H.264 decoder with SPS/PPS from SDP
-            if let sps = spropSPS, let pps = spropPPS {
-                configureDecoder(sps: sps, pps: pps)
+            switch videoCodec {
+            case .h264:
+                if let sps = spropSPS, let pps = spropPPS {
+                    configureDecoder(sps: sps, pps: pps)
+                }
+            case .h265:
+                if let vps = spropVPS, let sps = spropSPS, let pps = spropPPS {
+                    configureHEVCDecoder(vps: vps, sps: sps, pps: pps)
+                }
             }
 
             // 4. RTP receive loop
-            var nalAssembler = H264NALAssembler()
+            var h264Assembler = H264NALAssembler()
+            var h265Assembler = H265NALAssembler()
 
             while !Task.isCancelled {
                 // Skip non-interleaved data to find next $ marker
@@ -748,18 +1068,44 @@ final class CameraStreamManager: CameraStreamProviding {
                 guard length > 0 else { continue }
 
                 let packet = try await readExactly(length)
-                guard channel == 0, packet.count >= 12 else { continue }
+                guard channel == rtpChannel, packet.count >= 12,
+                      packet[0] >> 6 == 2
+                else { continue }
 
-                // Parse RTP header
+                // Parse the complete RTP header, including optional CSRC,
+                // extension and padding fields used by many IP cameras.
                 let rtpMarkerBit = (packet[1] & 0x80) != 0
+                let hasPadding = (packet[0] & 0x20) != 0
+                let hasExtension = (packet[0] & 0x10) != 0
                 let csrcCount = Int(packet[0] & 0x0F)
-                let rtpHeaderLen = 12 + csrcCount * 4
-                guard packet.count > rtpHeaderLen else { continue }
+                var payloadStart = 12 + csrcCount * 4
+                guard packet.count >= payloadStart else { continue }
 
-                let rtpPayload = Data(packet[rtpHeaderLen...])
+                if hasExtension {
+                    guard packet.count >= payloadStart + 4 else { continue }
+                    let extensionWords = Int(UInt16(packet[payloadStart + 2]) << 8
+                                             | UInt16(packet[payloadStart + 3]))
+                    payloadStart += 4 + extensionWords * 4
+                }
 
-                // Depacketize H.264 NAL units from RTP (RFC 6184)
-                for nalUnit in nalAssembler.processRTPPayload(rtpPayload, markerBit: rtpMarkerBit) {
+                var payloadEnd = packet.count
+                if hasPadding {
+                    guard let paddingByte = packet.last else { continue }
+                    let paddingLength = Int(paddingByte)
+                    guard paddingLength > 0, paddingLength <= payloadEnd - payloadStart else { continue }
+                    payloadEnd -= paddingLength
+                }
+                guard payloadEnd > payloadStart else { continue }
+
+                let rtpPayload = Data(packet[payloadStart..<payloadEnd])
+
+                let nalUnits = switch videoCodec {
+                case .h264:
+                    h264Assembler.processRTPPayload(rtpPayload, markerBit: rtpMarkerBit)
+                case .h265:
+                    h265Assembler.processRTPPayload(rtpPayload, markerBit: rtpMarkerBit)
+                }
+                for nalUnit in nalUnits {
                     decodeNALUnit(nalUnit)
                 }
             }
@@ -851,6 +1197,66 @@ private struct H264NALAssembler {
                 let nal = fuBuffer
                 fuBuffer.removeAll(keepingCapacity: true)
                 return [nal]
+            }
+            return []
+
+        default:
+            return []
+        }
+    }
+}
+
+// MARK: - H.265 RTP Depacketization (RFC 7798)
+
+private struct H265NALAssembler {
+    private var fuBuffer = Data()
+
+    mutating func processRTPPayload(_ payload: Data, markerBit _: Bool) -> [Data] {
+        guard payload.count >= 2 else { return [] }
+
+        let firstIndex = payload.startIndex
+        let nalType = (payload[firstIndex] >> 1) & 0x3F
+
+        switch nalType {
+        case 0...47:
+            return [payload]
+
+        case 48: // Aggregation Packet (AP)
+            var nalUnits: [Data] = []
+            var offset = firstIndex + 2
+            while offset + 2 <= payload.endIndex {
+                let nalLength = Int(UInt16(payload[offset]) << 8
+                                    | UInt16(payload[offset + 1]))
+                offset += 2
+                guard nalLength > 0, offset + nalLength <= payload.endIndex else { break }
+                nalUnits.append(Data(payload[offset..<(offset + nalLength)]))
+                offset += nalLength
+            }
+            return nalUnits
+
+        case 49: // Fragmentation Unit (FU)
+            guard payload.count >= 3 else { return [] }
+            let fuHeader = payload[firstIndex + 2]
+            let isStart = (fuHeader & 0x80) != 0
+            let isEnd = (fuHeader & 0x40) != 0
+            let originalNALType = fuHeader & 0x3F
+
+            if isStart {
+                fuBuffer.removeAll(keepingCapacity: true)
+                let reconstructedFirstByte = (payload[firstIndex] & 0x81)
+                    | (originalNALType << 1)
+                fuBuffer.append(reconstructedFirstByte)
+                fuBuffer.append(payload[firstIndex + 1])
+                fuBuffer.append(contentsOf: payload[(firstIndex + 3)...])
+            } else {
+                guard !fuBuffer.isEmpty else { return [] }
+                fuBuffer.append(contentsOf: payload[(firstIndex + 3)...])
+            }
+
+            if isEnd {
+                let nalUnit = fuBuffer
+                fuBuffer.removeAll(keepingCapacity: true)
+                return [nalUnit]
             }
             return []
 

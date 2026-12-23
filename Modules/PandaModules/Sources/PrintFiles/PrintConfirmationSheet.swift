@@ -2,16 +2,13 @@ import PandaModels
 import PandaUI
 import SwiftUI
 
-/// The options a person can toggle before starting a print — deliberately
-/// small. No per-file color *preview* here: that would require downloading
-/// the whole file first (some are 20+ MB, meaning a multi-minute wait on
-/// this printer's known-slow LAN transfer — see chat), just to show
-/// something the printer already decides on its own when you start from its
-/// touchscreen.
+/// The options a person can toggle before starting a print. The plate
+/// preview is supplied by the print-file list after it extracts the embedded
+/// image from the downloaded .gcode.3mf archive.
 ///
-/// The one exception is `forcedTray`: forcing a single AMS slot doesn't need
-/// the file at all — it only uses the AMS state the app already has live via
-/// MQTT. Meant for mono-color files (a full multi-color remap still isn't
+/// `forcedTray` forces a single AMS slot without changing the sliced file.
+/// It only uses the AMS state the app already has live via MQTT. This is meant
+/// for mono-color files (a full multi-color remap still isn't
 /// supported — see the warning text below).
 public struct PrintOptions {
     public var bedLeveling: Bool
@@ -25,6 +22,7 @@ public struct PrintOptions {
 public struct PrintConfirmationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let file: PrintFile
+    let thumbnailData: Data?
     let amsUnits: [(unitId: Int, trays: [AMSTray])]
     let onConfirm: (PrintOptions) -> Void
 
@@ -36,10 +34,12 @@ public struct PrintConfirmationSheet: View {
 
     public init(
         file: PrintFile,
+        thumbnailData: Data? = nil,
         amsUnits: [(unitId: Int, trays: [AMSTray])] = [],
         onConfirm: @escaping (PrintOptions) -> Void
     ) {
         self.file = file
+        self.thumbnailData = thumbnailData
         self.amsUnits = amsUnits
         self.onConfirm = onConfirm
     }
@@ -51,6 +51,14 @@ public struct PrintConfirmationSheet: View {
     public var body: some View {
         NavigationStack {
             List {
+                Section {
+                    PrintFileThumbnailView(thumbnailData: thumbnailData)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 180)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+
                 Section {
                     Toggle("Bed Leveling", isOn: $bedLeveling)
                     Toggle("Flow Dynamics Calibration", isOn: $flowCalibration)

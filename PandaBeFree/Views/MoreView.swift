@@ -5,14 +5,18 @@ import SwiftUI
 
 nonisolated enum MoreDestinations: NavigationDestination {
     case dependencies
+    case cameraStream
     case notifications
     case liveActivity
     case sessionLog
 
+    @MainActor
     var body: some View {
         switch self {
         case .dependencies:
             DependenciesView()
+        case .cameraStream:
+            CameraStreamSettingsView()
         case .notifications:
             NotificationSettingsView()
         case .liveActivity:
@@ -32,6 +36,10 @@ struct MoreView: View {
         ManagedNavigationStack {
             List {
                 Section {
+                    NavigationLink(to: MoreDestinations.cameraStream) {
+                        Label("Camera Stream", systemImage: "video.fill")
+                    }
+
                     NavigationLink(to: MoreDestinations.notifications) {
                         Label("Notifications", systemSymbol: .bellFill)
                     }
