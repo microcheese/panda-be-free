@@ -6,6 +6,7 @@ import SwiftUI
 nonisolated enum MoreDestinations: NavigationDestination {
     case dependencies
     case cameraStream
+    case ftpsServer
     case notifications
     case liveActivity
     case sessionLog
@@ -17,6 +18,8 @@ nonisolated enum MoreDestinations: NavigationDestination {
             DependenciesView()
         case .cameraStream:
             CameraStreamSettingsView()
+        case .ftpsServer:
+            FTPSServerSettingsView()
         case .notifications:
             NotificationSettingsView()
         case .liveActivity:
@@ -38,6 +41,10 @@ struct MoreView: View {
                 Section {
                     NavigationLink(to: MoreDestinations.cameraStream) {
                         Label("Camera Stream", systemImage: "video.fill")
+                    }
+
+                    NavigationLink(to: MoreDestinations.ftpsServer) {
+                        Label("FTPS Server", systemImage: "externaldrive.connected.to.line.below.fill")
                     }
 
                     NavigationLink(to: MoreDestinations.notifications) {

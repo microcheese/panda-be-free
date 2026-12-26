@@ -171,7 +171,7 @@ final class DashboardViewModel {
                 // see ActivePrintCache's doc comment.
                 self.activePrintCache.recoverIfNeeded(
                     gcodeState: self.printerState.gcodeState,
-                    host: SharedSettings.printerIP,
+                    host: SharedSettings.ftpsHost,
                     accessCode: SharedSettings.printerAccessCode
                 )
 
@@ -350,6 +350,7 @@ final class DashboardViewModel {
         SharedSettings.printerAccessCode = ""
         SharedSettings.printerSerial = ""
         SharedSettings.printerModel = nil
+        SharedSettings.customFTPSHost = ""
     }
 
     func disconnectCamera() {

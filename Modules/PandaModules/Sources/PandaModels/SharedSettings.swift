@@ -74,6 +74,16 @@ public enum SharedSettings {
         set { sharedDefaults?.set(newValue, forKey: "customRTSPURL") }
     }
 
+    public static var customFTPSHost: String {
+        get { sharedDefaults?.string(forKey: "customFTPSHost") ?? "" }
+        set { sharedDefaults?.set(newValue, forKey: "customFTPSHost") }
+    }
+
+    public static var ftpsHost: String {
+        let customHost = customFTPSHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return customHost.isEmpty ? printerIP : customHost
+    }
+
     public static var hasConfiguration: Bool {
         !printerIP.isEmpty && !printerAccessCode.isEmpty
     }

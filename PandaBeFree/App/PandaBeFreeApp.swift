@@ -23,11 +23,18 @@ struct PandaBeFreeApp: App {
     private var printerIP = ""
     @AppStorage("printerAccessCode", store: UserDefaults(suiteName: SharedSettings.suiteName))
     private var accessCode = ""
+    @AppStorage("customFTPSHost", store: UserDefaults(suiteName: SharedSettings.suiteName))
+    private var customFTPSHost = ""
     @State private var selectedTab: RootTab = .dashboard
     @State private var dashboardViewModel = DashboardViewModel()
 
     private var hasConfig: Bool {
         !printerIP.isEmpty && !accessCode.isEmpty
+    }
+
+    private var ftpsHost: String {
+        let customHost = customFTPSHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        return customHost.isEmpty ? printerIP : customHost
     }
 
     init() {
@@ -51,16 +58,17 @@ struct PandaBeFreeApp: App {
                     }
                     Tab("Print", systemImage: SFSymbol.trayFull.rawValue, value: RootTab.print) {
                         PrintFilesListView(
-                            host: printerIP,
+                            host: ftpsHost,
                             accessCode: accessCode,
                             amsUnits: dashboardViewModel.printerState.amsUnits.map { ($0.id, $0.trays) },
                             sendCommand: { dashboardViewModel.mqttServiceRef.sendCommand($0) },
                             onPrintStarted: { file in
                                 dashboardViewModel.activePrintCache.registerPendingPrint(
-                                    file: file, host: printerIP, accessCode: accessCode
+                                    file: file, host: ftpsHost, accessCode: accessCode
                                 )
                             }
                         )
+                        .id(ftpsHost)
                     }
                     Tab("More", systemImage: SFSymbol.ellipsisCircle.rawValue, value: RootTab.more) {
                         MoreView()
