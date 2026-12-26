@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		002D0BA5E110E4EB712A32C1 /* PrintFiles in Frameworks */ = {isa = PBXBuildFile; productRef = 1B54495AA24CDE062C64ECE9 /* PrintFiles */; };
-		10A078915EE784E309E4ECE5 /* PandaBeFreeWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D86EEAC462745475D75FEC42 /* PandaBeFreeWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		10A078915EE784E309E4ECE5 /* PandaBeFreeWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D86EEAC462745475D75FEC42 /* PandaBeFreeWidgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CC50015001500150015001AA /* PandaModels in Frameworks */ = {isa = PBXBuildFile; productRef = CC60016001600160016001AA /* PandaModels */; };
 		CC50025002500250025002AA /* Networking in Frameworks */ = {isa = PBXBuildFile; productRef = CC60026002600260026002AA /* Networking */; };
 		CC50035003500350035003AA /* PandaUI in Frameworks */ = {isa = PBXBuildFile; productRef = CC60036003600360036003AA /* PandaUI */; };
@@ -240,7 +240,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1600;
+				LastUpgradeCheck = 2730;
 			};
 			buildConfigurationList = 19F51EE8AB0D3C1E1BD800CD /* Build configuration list for PBXProject "PandaBeFree" */;
 			compatibilityVersion = "Xcode 14.0";
@@ -303,6 +303,7 @@
 /* Begin PBXTargetDependency section */
 		C405D1712A7E4B42E1FB0DCA /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
+			platformFilter = ios;
 			target = 67A507F25268BF5A58657171 /* PandaBeFreeWidgets */;
 			targetProxy = A607B8DEABD93767D8004B1D /* PBXContainerItemProxy */;
 		};
@@ -323,6 +324,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PandaBeFreeWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PandaBeFree;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -346,6 +348,7 @@
 			baseConfigurationReferenceRelativePath = Base.xcconfig;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -380,6 +383,7 @@
 				DEVELOPMENT_TEAM = "Ernst Reiter";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -393,6 +397,7 @@
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -406,6 +411,7 @@
 			baseConfigurationReferenceRelativePath = Base.xcconfig;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -440,6 +446,7 @@
 				DEVELOPMENT_TEAM = "Ernst Reiter";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -460,6 +467,7 @@
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -476,6 +484,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = PandaBeFreeWidgets/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PandaBeFree;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -504,6 +513,7 @@
 				INFOPLIST_FILE = PandaBeFree/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PandaBeFree;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -513,7 +523,7 @@
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]" = de.microcheese.pandabefree;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_VERSION = 6.0;
@@ -532,6 +542,7 @@
 				INFOPLIST_FILE = PandaBeFree/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = PandaBeFree;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -541,7 +552,7 @@
 				"PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*]" = de.microcheese.pandabefree;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MACCATALYST = YES;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_VERSION = 6.0;
@@ -556,6 +567,7 @@
 				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = XV4NXF3DAG;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).tests";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -575,6 +587,7 @@
 				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_TEAM = XV4NXF3DAG;
 				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.3;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).tests";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

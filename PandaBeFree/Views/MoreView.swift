@@ -56,7 +56,7 @@ struct MoreView: View {
                     }
 
                     NavigationLink(to: MoreDestinations.sessionLog) {
-                        Label("Session Log", systemSymbol: .docTextMagnifyingglass)
+                        Label("Session Log", systemSymbol: .textPageBadgeMagnifyingglass)
                     }
 
                     Link(destination: privacyPolicyURL) {

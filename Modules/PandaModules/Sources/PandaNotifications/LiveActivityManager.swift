@@ -15,6 +15,24 @@ public protocol LiveActivityManaging: Sendable {
 /// Thread-safe and idempotent — safe to call from multiple widgets concurrently.
 /// The manager deduplicates updates by checking if content has meaningfully changed.
 /// Ensures only one Live Activity exists at a time by ending stale ones on start.
+#if targetEnvironment(macCatalyst)
+public final class LiveActivityManager: LiveActivityManaging, @unchecked Sendable {
+    public static let shared = LiveActivityManager()
+
+    public var isActivityActive: Bool { false }
+
+    public init() {}
+
+    public func startIfNeeded(
+        contentState _: PrinterAttributes.ContentState,
+        printerName _: String
+    ) async {}
+
+    public func update(contentState _: PrinterAttributes.ContentState) async {}
+
+    public func endIfNeeded(contentState _: PrinterAttributes.ContentState) async {}
+}
+#else
 public final class LiveActivityManager: LiveActivityManaging, @unchecked Sendable {
     public static let shared = LiveActivityManager()
 
@@ -134,3 +152,4 @@ public final class LiveActivityManager: LiveActivityManaging, @unchecked Sendabl
         lastSentRemainingMinutes = nil
     }
 }
+#endif

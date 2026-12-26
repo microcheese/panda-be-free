@@ -131,7 +131,7 @@ public struct SessionLogView: View {
 
     private func logPreviewSection(_ preview: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Log Preview", systemSymbol: .docTextMagnifyingglass)
+            Label("Log Preview", systemSymbol: .textPageBadgeMagnifyingglass)
                 .font(.headline)
 
             Text(preview)
@@ -149,7 +149,7 @@ public struct SessionLogView: View {
             switch state {
             case .idle:
                 Button(action: generate) {
-                    Label("Generate Session Log", systemSymbol: .docTextMagnifyingglass)
+                    Label("Generate Session Log", systemSymbol: .textPageBadgeMagnifyingglass)
                         .frame(maxWidth: .infinity)
                 }
                 .disabled(liveEntryCount == 0)
@@ -167,7 +167,7 @@ public struct SessionLogView: View {
             case let .ready(_, export):
                 ShareLink(
                     item: LogDocument(text: export, fileName: Self.logFileName()),
-                    preview: SharePreview("PandaBeFree Session Log", image: Image(systemSymbol: .docText))
+                    preview: SharePreview("PandaBeFree Session Log", image: Image(systemSymbol: .textDocument))
                 ) {
                     Label("Export Session Log", systemSymbol: .squareAndArrowUp)
                         .frame(maxWidth: .infinity)
