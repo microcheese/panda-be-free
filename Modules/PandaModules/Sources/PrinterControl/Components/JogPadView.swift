@@ -4,64 +4,53 @@ import SwiftUI
 
 struct JogPadView: View {
     let viewModel: ControlViewModel
+    let stepDistance: Double
 
     var body: some View {
-        VStack(spacing: 4) {
-            // Up: 10mm then 1mm (outer to inner)
+        VStack(spacing: 10) {
+            Text("X / Y")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+
             VStack(spacing: 4) {
-                DirectionalButton(systemSymbol: .chevronUp2) {
-                    viewModel.jogY(distance: -10)
-                }
                 DirectionalButton(systemSymbol: .chevronUp) {
-                    viewModel.jogY(distance: -1)
+                    viewModel.jogY(distance: -stepDistance)
                 }
-            }
+                .accessibilityLabel("Move Y backward")
 
-            HStack(spacing: 4) {
-                // Left: 10mm then 1mm (outer to inner)
                 HStack(spacing: 4) {
-                    DirectionalButton(systemSymbol: .chevronLeft2) {
-                        viewModel.jogX(distance: -10)
-                    }
                     DirectionalButton(systemSymbol: .chevronLeft) {
-                        viewModel.jogX(distance: -1)
+                        viewModel.jogX(distance: -stepDistance)
                     }
-                }
+                    .accessibilityLabel("Move X left")
 
-                Button { viewModel.homeAll() } label: {
-                    Image(systemSymbol: .houseFill)
-                        .font(.title3)
-                        .frame(width: 52, height: 52)
-                        .background(Color(.tertiarySystemGroupedBackground), in: Circle())
-                }
-                .accessibilityLabel("Home All")
-                .buttonStyle(.plain)
+                    Button {
+                        viewModel.homeAll()
+                    } label: {
+                        Image(systemSymbol: .houseFill)
+                            .font(.title3)
+                            .frame(width: 52, height: 52)
+                            .background(Color.accentColor.opacity(0.12), in: Circle())
+                    }
+                    .accessibilityLabel("Home All")
+                    .buttonStyle(.plain)
 
-                // Right: 1mm then 10mm (inner to outer)
-                HStack(spacing: 4) {
                     DirectionalButton(systemSymbol: .chevronRight) {
-                        viewModel.jogX(distance: 1)
+                        viewModel.jogX(distance: stepDistance)
                     }
-                    DirectionalButton(systemSymbol: .chevronRight2) {
-                        viewModel.jogX(distance: 10)
-                    }
+                    .accessibilityLabel("Move X right")
                 }
-            }
 
-            // Down: 1mm then 10mm (inner to outer)
-            VStack(spacing: 4) {
                 DirectionalButton(systemSymbol: .chevronDown) {
-                    viewModel.jogY(distance: 1)
+                    viewModel.jogY(distance: stepDistance)
                 }
-                DirectionalButton(systemSymbol: .chevronDown2) {
-                    viewModel.jogY(distance: 10)
-                }
+                .accessibilityLabel("Move Y forward")
             }
         }
     }
 }
 
 #Preview {
-    JogPadView(viewModel: .preview)
+    JogPadView(viewModel: .preview, stepDistance: 1)
         .padding()
 }

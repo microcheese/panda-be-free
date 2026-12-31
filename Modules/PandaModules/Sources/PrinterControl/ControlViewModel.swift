@@ -54,7 +54,6 @@ public final class ControlViewModel {
     }
 
     // MARK: - Z Jog
-
     public func jogZ(distance: Double) {
         guard checkZHomed() else { return }
         sendJog(axis: "Z", distance: distance, feedrate: 1200)
@@ -130,6 +129,17 @@ public final class ControlViewModel {
             "G91",
             "G1 \(axis)\(formatDistance(distance)) F\(feedrate)",
             "G90",
+            "M211 R",
+        ])
+    }
+    
+    public func sendHomePlate() {
+        sendGcode([
+            "M211 S",
+            "M211 X1 Y1 Z1",
+            "G90",                  // Absolute Pos
+            "G1 X128 Y250 F6000",   // Druckkopf hinten parken
+            "G1 Z250 F1200",        // Platte Runter
             "M211 R",
         ])
     }

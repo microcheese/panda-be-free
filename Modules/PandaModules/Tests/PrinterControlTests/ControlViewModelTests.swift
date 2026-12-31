@@ -90,6 +90,21 @@ struct ControlViewModelTests {
         assertGcodeCommand(mock.lastCommand, contains: "G28")
     }
 
+    @Test("sendHomePlate parks the head and lowers the bed")
+    func sendHomePlate() {
+        let mock = MockMQTTService()
+        let vm = ControlViewModel(mqttService: mock)
+
+        vm.sendHomePlate()
+
+        assertGcodeCommand(mock.lastCommand, contains: "M211 S")
+        assertGcodeCommand(mock.lastCommand, contains: "M211 X1 Y1 Z1")
+        assertGcodeCommand(mock.lastCommand, contains: "G90")
+        assertGcodeCommand(mock.lastCommand, contains: "G1 X128 Y250 F6000")
+        assertGcodeCommand(mock.lastCommand, contains: "G1 Z250 F1200")
+        assertGcodeCommand(mock.lastCommand, contains: "M211 R")
+    }
+
     // MARK: - Extruder
 
     @Test("extrude sends correct GCode")

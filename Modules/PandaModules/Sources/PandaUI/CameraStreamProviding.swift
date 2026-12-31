@@ -4,4 +4,5 @@ import SwiftUI
 public protocol CameraStreamProviding: AnyObject, Observable {
     var currentFrame: UIImage? { get }
     var isStreaming: Bool { get }
+    var isConnecting: Bool { get }
 }

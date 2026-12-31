@@ -52,6 +52,8 @@ public struct CameraCard: View {
                     )
             } else if cameraProvider.isStreaming {
                 placeholder(text: "Waiting for first frame...")
+            } else if cameraProvider.isConnecting {
+                placeholder(text: "Connecting to camera...")
             } else {
                 placeholder(text: "Camera not available")
             }

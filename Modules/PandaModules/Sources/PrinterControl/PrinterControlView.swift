@@ -53,10 +53,7 @@ public struct PrinterControlView: View {
                     }
 
                     ControlCard(title: "Position", systemSymbol: .move3d) {
-                        HStack(alignment: .center, spacing: 16) {
-                            JogPadView(viewModel: viewModel)
-                            BedControlView(viewModel: viewModel)
-                        }
+                        PositionControlsView(viewModel: viewModel)
                     }
                     .disabled(!viewModel.controlsEnabled)
                     .redacted(reason: isLoading ? .placeholder : [])
@@ -88,10 +85,61 @@ public struct PrinterControlView: View {
     }
 }
 
+private struct PositionControlsView: View {
+    let viewModel: ControlViewModel
+    @State private var stepDistance = 1.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Step size")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+
+                Picker("Step size", selection: $stepDistance) {
+                    Text("1 mm").tag(1.0)
+                    Text("10 mm").tag(10.0)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 16) {
+                    JogPadView(viewModel: viewModel, stepDistance: stepDistance)
+                    BedControlView(viewModel: viewModel, stepDistance: stepDistance)
+                }
+
+                VStack(spacing: 20) {
+                    JogPadView(viewModel: viewModel, stepDistance: stepDistance)
+                    BedControlView(viewModel: viewModel, stepDistance: stepDistance)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: 360)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 #Preview {
     PrinterControlView(
         mqttService: MockMQTTService(),
         isLightOn: true,
         printerState: PrinterState()
     )
+}
+
+#Preview("Position controls") {
+    PositionControlsView(viewModel: .preview)
+        .padding()
+        .frame(width: 350)
+        .background(Color(.secondarySystemGroupedBackground))
+}
+
+#Preview("Compact position controls") {
+    PositionControlsView(viewModel: .preview)
+        .padding()
+        .frame(width: 290)
+        .background(Color(.secondarySystemGroupedBackground))
 }

@@ -81,13 +81,21 @@ final class CameraStreamManager: CameraStreamProviding {
         connectionState == .streaming
     }
 
+    var isConnecting: Bool {
+        connectionState == .connecting
+    }
+
     var connectionState: CameraConnectionState = .disconnected
     var currentFrame: UIImage?
 
     private var connection: NWConnection?
     // nonisolated(unsafe) allows cancellation from deinit; Task.cancel() is thread-safe.
     // swiftformat:disable:next nonisolatedUnsafe
+    @ObservationIgnored private nonisolated(unsafe) var rtspReconnectTask: Task<Void, Never>?
+    // swiftformat:disable:next nonisolatedUnsafe
     @ObservationIgnored private nonisolated(unsafe) var streamTask: Task<Void, Never>?
+    private var rtspReconnectAttempt = 0
+    private var rtspStreamStartedAt: Date?
     private var decompressionSession: VTDecompressionSession?
     private var formatDescription: CMVideoFormatDescription?
     private var videoCodec: RTSPVideoCodec = .h264
@@ -122,13 +130,24 @@ final class CameraStreamManager: CameraStreamProviding {
 
     deinit {
         streamTask?.cancel()
+        rtspReconnectTask?.cancel()
     }
 
     func disconnect() {
         streamTask?.cancel()
         streamTask = nil
+        rtspReconnectTask?.cancel()
+        rtspReconnectTask = nil
+        rtspReconnectAttempt = 0
+        rtspStreamStartedAt = nil
         connection?.cancel()
         connection = nil
+        resetDecoder()
+        connectionState = .disconnected
+        currentFrame = nil
+    }
+
+    private func resetDecoder() {
         if let session = decompressionSession {
             VTDecompressionSessionInvalidate(session)
             decompressionSession = nil
@@ -138,8 +157,6 @@ final class CameraStreamManager: CameraStreamProviding {
         vpsData = nil
         spsData = nil
         ppsData = nil
-        connectionState = .disconnected
-        currentFrame = nil
     }
 
     // MARK: - Auto-Detect
@@ -155,6 +172,8 @@ final class CameraStreamManager: CameraStreamProviding {
                 await self.performTCPStreaming(ip: ip, accessCode: accessCode, connection: conn)
                 return
             }
+
+            guard !Task.isCancelled else { return }
 
             // Fall back to RTSP/322
             appLog(.warning, category: logCategory, "TCP/6000 unavailable, falling back to RTSP/322")
@@ -363,9 +382,10 @@ final class CameraStreamManager: CameraStreamProviding {
         )
         connection = conn
 
-        conn.stateUpdateHandler = { [weak self] state in
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
             Task { @MainActor in
-                self?.handleRTSPConnectionState(state, configuration: configuration)
+                guard let conn else { return }
+                self?.handleRTSPConnectionState(state, configuration: configuration, connection: conn)
             }
         }
 
@@ -374,23 +394,58 @@ final class CameraStreamManager: CameraStreamProviding {
 
     private func handleRTSPConnectionState(
         _ state: NWConnection.State,
-        configuration: RTSPStreamConfiguration
+        configuration: RTSPStreamConfiguration,
+        connection activeConnection: NWConnection
     ) {
+        guard connection === activeConnection else { return }
+
         switch state {
         case .ready:
             let transport = configuration.usesTLS ? "RTSPS" : "RTSP"
             appLog(.info, category: logCategory, "\(transport) connection established to \(configuration.host):\(configuration.port)")
-            guard let connection else { return }
             streamTask = Task { [weak self] in
-                await self?.performRTSPStreaming(configuration: configuration, connection: connection)
+                await self?.performRTSPStreaming(configuration: configuration, connection: activeConnection)
             }
-        case let .failed(error):
-            appLog(.error, category: logCategory, "Connection failed: \(error.localizedDescription)")
-            connectionState = .error(String(localized: "Connection failed: \(error.localizedDescription)"))
-        case .waiting:
-            connectionState = .error(String(localized: "Stream unavailable. Check the URL and network connection."))
+        case let .failed(error), let .waiting(error):
+            scheduleRTSPReconnect(
+                configuration: configuration,
+                connection: activeConnection,
+                reason: error.localizedDescription
+            )
         default:
             break
+        }
+    }
+
+    private func scheduleRTSPReconnect(
+        configuration: RTSPStreamConfiguration,
+        connection failedConnection: NWConnection,
+        reason: String
+    ) {
+        guard connection === failedConnection else { return }
+
+        if let rtspStreamStartedAt, Date.now.timeIntervalSince(rtspStreamStartedAt) >= 30 {
+            rtspReconnectAttempt = 0
+        }
+        rtspStreamStartedAt = nil
+        failedConnection.cancel()
+        connection = nil
+        streamTask?.cancel()
+        streamTask = nil
+        resetDecoder()
+        currentFrame = nil
+
+        let delay = min(30, 1 << rtspReconnectAttempt)
+        rtspReconnectAttempt = min(rtspReconnectAttempt + 1, 5)
+        connectionState = .connecting
+        appLog(.warning, category: logCategory, "RTSP connection lost: \(reason). Retrying in \(delay)s")
+        rtspReconnectTask?.cancel()
+        rtspReconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.rtspReconnectTask = nil
+            guard self.connection == nil, self.connectionState == .connecting else { return }
+            self.connectRTSP(configuration: configuration)
         }
     }
 
@@ -882,6 +937,24 @@ final class CameraStreamManager: CameraStreamProviding {
             return (statusCode, headers, body)
         }
 
+        func sendKeepalive(sessionId: String) async throws {
+            cseq += 1
+            var request = "OPTIONS \(baseURL) RTSP/1.0\r\n"
+            request += "CSeq: \(cseq)\r\n"
+            request += "Session: \(sessionId)\r\n"
+            if hasCredentials {
+                request += "Authorization: \(buildAuthHeader(method: "OPTIONS", url: baseURL))\r\n"
+            }
+            request += "User-Agent: PandaBeFree/1.0\r\n\r\n"
+
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                connection.send(content: Data(request.utf8), completion: .contentProcessed { error in
+                    if let error { cont.resume(throwing: error) }
+                    else { cont.resume() }
+                })
+            }
+        }
+
         // --- Main RTSP flow ---
 
         do {
@@ -1013,7 +1086,14 @@ final class CameraStreamManager: CameraStreamProviding {
                 return
             }
 
-            let sessionId = setup.headers["session"]?.components(separatedBy: ";").first ?? ""
+            let sessionParts = setup.headers["session"]?.components(separatedBy: ";") ?? []
+            let sessionId = sessionParts.first?.trimmingCharacters(in: .whitespaces) ?? ""
+            let sessionTimeout = sessionParts.dropFirst().compactMap { part -> TimeInterval? in
+                let parameter = part.trimmingCharacters(in: .whitespaces).lowercased()
+                guard parameter.hasPrefix("timeout=") else { return nil }
+                return TimeInterval(parameter.dropFirst("timeout=".count))
+            }.first ?? 60
+            let keepaliveInterval = max(1, min(sessionTimeout / 2, 20))
             let rtpChannel: UInt8 = {
                 guard let transport = setup.headers["transport"],
                       let range = transport.range(of: "interleaved=", options: .caseInsensitive)
@@ -1033,8 +1113,10 @@ final class CameraStreamManager: CameraStreamProviding {
                 return
             }
 
+            guard !Task.isCancelled, self.connection === connection else { return }
             let codecName = videoCodec == .h265 ? "H.265" : "H.264"
             appLog(.info, category: logCategory, "RTSP PLAY started — receiving \(codecName) frames")
+            rtspStreamStartedAt = .now
             connectionState = .streaming
 
             switch videoCodec {
@@ -1051,15 +1133,33 @@ final class CameraStreamManager: CameraStreamProviding {
             // 4. RTP receive loop
             var h264Assembler = H264NALAssembler()
             var h265Assembler = H265NALAssembler()
+            var nextKeepalive = Date.now.addingTimeInterval(keepaliveInterval)
 
             while !Task.isCancelled {
-                // Skip non-interleaved data to find next $ marker
+                if !sessionId.isEmpty, Date.now >= nextKeepalive {
+                    try await sendKeepalive(sessionId: sessionId)
+                    nextKeepalive = Date.now.addingTimeInterval(keepaliveInterval)
+                }
+
+                // RTP frames and RTSP keepalive responses share this connection.
                 while true {
                     while readBuffer.isEmpty {
                         try await fillBuffer()
                     }
-                    if readBuffer[readBuffer.startIndex] == 0x24 { break }
-                    readBuffer.removeFirst(1)
+                    let firstByte = readBuffer[readBuffer.startIndex]
+                    if firstByte == 0x24 { break }
+                    if firstByte == 0x52 { // 'R' in RTSP/1.0
+                        let response = try await readRTSPResponseHeader()
+                        let header = String(data: response, encoding: .ascii) ?? ""
+                        if let lengthLine = header.components(separatedBy: "\r\n")
+                            .first(where: { $0.lowercased().hasPrefix("content-length:") }),
+                           let length = Int(lengthLine.dropFirst("content-length:".count)
+                            .trimmingCharacters(in: .whitespaces)), length > 0 {
+                            _ = try await readExactly(length)
+                        }
+                    } else {
+                        readBuffer.removeFirst(1)
+                    }
                 }
 
                 let header = try await readExactly(4)
@@ -1112,8 +1212,11 @@ final class CameraStreamManager: CameraStreamProviding {
 
         } catch {
             if !Task.isCancelled {
-                appLog(.error, category: logCategory, "RTSP stream error: \(error.localizedDescription)")
-                connectionState = .error(String(localized: "Stream error: \(error.localizedDescription)"))
+                scheduleRTSPReconnect(
+                    configuration: configuration,
+                    connection: connection,
+                    reason: error.localizedDescription
+                )
             }
         }
     }

@@ -312,13 +312,15 @@ final class DashboardViewModel {
 
         // Then connect
         mqttService.connect(ip: config.ip, accessCode: config.accessCode, serial: config.serial)
-        // Only reconnect camera if not already streaming — avoids killing the
-        // shared stream when SwiftUI re-runs .task on tab switches.
-        if !cameraManager.isStreaming {
+        // Keep an active stream or connection attempt when SwiftUI re-runs
+        // .task on tab switches.
+        if !cameraManager.isStreaming, cameraManager.connectionState != .connecting {
             cameraManager.connect(ip: config.ip, accessCode: config.accessCode, printerType: config.printerType)
         }
         let externalStreamURL = SharedSettings.customRTSPURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !externalStreamURL.isEmpty, !externalCameraManager.isStreaming {
+        if !externalStreamURL.isEmpty,
+           !externalCameraManager.isStreaming,
+           externalCameraManager.connectionState != .connecting {
             externalCameraManager.connect(streamURL: externalStreamURL)
         }
 

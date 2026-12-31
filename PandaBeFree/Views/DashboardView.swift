@@ -71,7 +71,8 @@ struct DashboardView: View {
         }
         .onChange(of: cameraSource) { _, newSource in
             guard newSource == .external, hasExternalCamera,
-                  !viewModel.externalCameraManager.isStreaming else { return }
+                  !viewModel.externalCameraManager.isStreaming,
+                  viewModel.externalCameraManager.connectionState != .connecting else { return }
             viewModel.connectExternalCamera(streamURL: customRTSPURL)
         }
         .onChange(of: scenePhase) { _, newPhase in
